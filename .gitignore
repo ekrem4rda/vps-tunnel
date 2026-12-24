@@ -1,0 +1,10 @@
+__pycache__/
+*.log
+.DS_Store
+# Generated files that hold keys
+proxy.json
+system.json
+meta.json
+state.json
+xray.json
+client-info*.json

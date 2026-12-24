@@ -1,0 +1,104 @@
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  configs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover tests
+      - if: runner.os != 'Windows'
+        run: |
+          if command -v shellcheck; then shellcheck reference/macos/*.sh; fi
+          for f in reference/macos/*.sh; do bash -n "$f"; done
+
+  # Installs the real server on a throwaway machine and connects to it through Cloudflare.
+  end-to-end:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SB: 1.14.10
+      SB_SHA: 735c69efe07748af75f29ab5cb6c75b233980cc8591cb8439b037e2d1d1d00ef
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install sing-box
+        run: |
+          curl -fsSLo sb.tgz "https://github.com/SagerNet/sing-box/releases/download/v$SB/sing-box-$SB-linux-amd64.tar.gz"
+          echo "$SB_SHA  sb.tgz" | sha256sum -c
+          tar xzf sb.tgz && sudo install "sing-box-$SB-linux-amd64/sing-box" /usr/local/bin/
+      - name: Start a private test service
+        run: |
+          IP=$(ip -4 route get 1.1.1.1 | sed -nE 's/.* src ([0-9.]+).*/\1/p')
+          echo "IP=$IP" >> "$GITHUB_ENV"
+          mkdir site && (cd site && nohup python3 -m http.server 8099 --bind "$IP" >/dev/null 2>&1 &)
+          (cd site && nohup python3 -m http.server 8098 --bind "$IP" >/dev/null 2>&1 &)
+      - name: Install the server
+        run: |
+          command -v nft || sudo apt-get install -y nftables
+          sudo python3 server/setup.py install --service "$IP:8099"
+          sudo python3 /usr/local/lib/vps-tunnel/setup.py status
+          ps -eo user:20,comm | grep -E 'vt-(xray|cloudflared)'
+      - name: Connect and check what is reachable
+        run: |
+          umask 077
+          sudo python3 /usr/local/lib/vps-tunnel/setup.py client-info > /tmp/info.json
+          HOST=$(python3 -c 'import json; print(json.load(open("/tmp/info.json"))["host"])')
+          for _ in $(seq 30); do getent ahostsv4 "$HOST" >/dev/null && break; sleep 2; done
+          python3 client/client.py fetch --info /tmp/info.json
+          python3 client/client.py test
+      - name: The firewall blocks both users on its own
+        run: |
+          for u in vt-xray vt-cloudflared; do for t in "$IP/8098" 127.0.0.1/22 169.254.169.254/80; do
+            if sudo -u "$u" timeout 4 bash -c "exec 3<>/dev/tcp/$t"; then echo "FAIL $u reached $t"; exit 1; fi
+          done; done
+          sudo -u vt-xray timeout 4 bash -c "exec 3<>/dev/tcp/$IP/8099"
+      - name: Old keys stop working after rotation
+        run: |
+          sudo python3 /usr/local/lib/vps-tunnel/setup.py rotate-keys
+          umask 077
+          sudo python3 /usr/local/lib/vps-tunnel/setup.py client-info > /tmp/new.json
+          # The new address with the old keys: must be refused.
+          python3 - <<'PY'
+          import json
+          new, old = json.load(open("/tmp/new.json")), json.load(open("/tmp/info.json"))
+          assert new["browse_key"] != old["browse_key"] and new["private_key"] != old["private_key"]
+          json.dump({**new, "browse_key": old["browse_key"], "private_key": old["private_key"]}, open("/tmp/old.json", "w"))
+          PY
+          HOST=$(python3 -c 'import json; print(json.load(open("/tmp/new.json"))["host"])')
+          for _ in $(seq 30); do getent ahostsv4 "$HOST" >/dev/null && break; sleep 2; done
+          python3 client/client.py fetch --info /tmp/new.json --dir /tmp/new
+          python3 client/client.py test --dir /tmp/new
+          python3 client/client.py fetch --info /tmp/old.json --dir /tmp/old
+          python3 client/client.py test --dir /tmp/old > /tmp/old.txt 2>/dev/null || true
+          test "$(grep -c '^FAIL .*internet exits' /tmp/old.txt)" = 2
+      - name: A failed install restores the previous state
+        run: |
+          before=$(sudo sha256sum /etc/vps-tunnel/state.json)
+          sudo sed 's/HARDENING = """/HARDENING = """User=no-such-user\n/' server/setup.py > /tmp/broken.py
+          if sudo python3 /tmp/broken.py install --dns 9.9.9.9; then echo "should have failed"; exit 1; fi
+          test "$before" = "$(sudo sha256sum /etc/vps-tunnel/state.json)"
+          sudo python3 server/setup.py status
+          test "$(systemctl is-active vps-tunnel-xray vps-tunnel-cloudflared | sort -u)" = active
+      - name: Uninstall leaves nothing behind
+        run: |
+          sudo python3 /usr/local/lib/vps-tunnel/setup.py uninstall
+          if sudo nft list table inet vps_tunnel 2>/dev/null; then exit 1; fi
+          if id vt-xray 2>/dev/null || id vt-cloudflared 2>/dev/null; then exit 1; fi
+          if ls -d /etc/vps-tunnel /usr/local/lib/vps-tunnel /etc/systemd/system/vps-tunnel-* 2>/dev/null; then exit 1; fi
+      - name: Logs on failure
+        if: failure()
+        run: |
+          sudo journalctl -u 'vps-tunnel-*' --no-pager -n 40 -o cat | sed -E 's/[a-z0-9-]+\.trycloudflare\.com/<host>/g'
+          sudo tail -20 /var/log/vps-tunnel/cloudflared.log | sed -E 's/[a-z0-9-]+\.trycloudflare\.com/<host>/g' || true
