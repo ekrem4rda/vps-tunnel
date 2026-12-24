@@ -36,6 +36,32 @@ On Windows, use `python` instead of `python3`.
 | Whole-system tunnel, macOS | [Reference scripts](reference/macos), simplified from a working setup. Not tested automatically. |
 | Whole-system tunnel, Linux and Windows | Your agent writes the launcher, following AGENTS.md. |
 
+## School and other networks that inspect HTTPS
+Some networks ask you to install their root certificate so they can decrypt HTTPS. You don't need to install
+it to use this tunnel. First make sure the network's rules allow VPNs or tunnels.
+
+1. **Set up on another network**, such as your phone's hotspot. `fetch` needs SSH to your server, which may not
+   work on the inspected network.
+2. **Try the normal setup there first.** Join the network and run `python3 client/client.py test`. If everything
+   says PASS, you're done.
+3. **If the log shows a certificate error** (`x509`), the network is replacing Cloudflare's certificate, and the
+   tunnel refuses to connect. You can turn that check off. Go back to the other network and run:
+   ```sh
+   python3 client/client.py fetch --ssh my-server --insecure-outer-tls
+   ```
+   On macOS with the whole-system tunnel, stop it and run `sudo bash reference/macos/install.sh` again. Then
+   repeat the test on the inspected network.
+
+**What turning the check off costs you:** the network can see the tunnel's address and record its inner traffic.
+That traffic is still encrypted with your key, but it could be decrypted if the key ever leaked. The websites'
+own certificates are still checked as usual. When you no longer need this, run `fetch` without the option.
+
+While you're there:
+- Turn off other VPNs, including Tailscale. They can take over the routes to your private services.
+- If websites suddenly show certificate warnings, the tunnel has probably stopped. Don't click past them.
+- If the tunnel's address changes, run `fetch` again from the other network.
+- If the network blocks the tunnel, ask its administrator which VPN is allowed.
+
 ## Security
 - `cloudflared` and Xray run as separate users with no admin rights, in a systemd sandbox.
 - Xray's rules and an nftables table both stop the tunnel from reaching the server's own network. Only the

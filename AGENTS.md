@@ -77,6 +77,7 @@ how to start, stop, recover and uninstall, and state plainly anything you could 
 - **Stopped working after a server restart:** the quick-tunnel address changed. Run `client.py fetch`
   over a network where SSH works, then reinstall the system config.
 - **Certificate error in the sing-box log:** the network is replacing Cloudflare's certificate.
+  See "School and other networks that inspect HTTPS" in the README. Explain the cost and let the user choose.
 - **Private service fails but the internet works:** check the service listens on that exact address, and
   that another VPN on the client isn't claiming the route.
 - **Server logs:** `journalctl -u vps-tunnel-xray` and `/var/log/vps-tunnel/cloudflared.log` (has the address).
