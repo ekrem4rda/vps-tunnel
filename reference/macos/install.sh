@@ -3,7 +3,9 @@
 # Copies everything that runs as root to places only root can change, then removes the
 # user-readable copy of system.json, which holds the private key.
 set -euo pipefail
-[ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] || { echo "Run with sudo from your normal account."; exit 1; }
+if [ "$(id -u)" -ne 0 ] || [ -z "${SUDO_USER:-}" ] || [ "$SUDO_USER" = root ]; then
+  echo "Run with sudo from your normal account."; exit 1
+fi
 SRC="$(cd "$(dirname "$0")" && pwd)"
 USER_HOME=$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')
 CFG="$USER_HOME/.config/vps-tunnel"

@@ -14,8 +14,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: python -m unittest discover tests
@@ -32,7 +32,7 @@ jobs:
       SB: 1.14.10
       SB_SHA: 735c69efe07748af75f29ab5cb6c75b233980cc8591cb8439b037e2d1d1d00ef
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install sing-box
         run: |
           curl -fsSLo sb.tgz "https://github.com/SagerNet/sing-box/releases/download/v$SB/sing-box-$SB-linux-amd64.tar.gz"
